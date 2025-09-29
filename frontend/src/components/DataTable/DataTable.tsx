@@ -30,7 +30,7 @@ import { format } from 'date-fns';
 interface DataTableProps {
   data: any[];
   columns: string[];
-  columnMappings?: Record<string, string>;
+  columnMappings?: Record<string, string> | null | undefined;
   onRowUpdate?: (rowId: string, updates: Record<string, any>) => void;
   onViewAudit?: (rowId: string) => void;
   loading?: boolean;
@@ -41,10 +41,37 @@ interface DataTableProps {
   onPageSizeChange?: (pageSize: number) => void;
 }
 
+/** Case-insensitive, null-safe field getter */
+function getField(obj: any, ...names: string[]) {
+  if (!obj || typeof obj !== 'object') return '';
+  // direct first
+  for (const n of names) {
+    if (Object.prototype.hasOwnProperty.call(obj, n)) {
+      const v = obj[n];
+      return v ?? '';
+    }
+  }
+  // case-insensitive fallback
+  const lower: Record<string, any> = {};
+  for (const k of Object.keys(obj)) lower[k.toLowerCase()] = obj[k];
+  for (const n of names) {
+    const v = lower[n.toLowerCase()];
+    if (v !== undefined && v !== null) return v;
+  }
+  return '';
+}
+
+/** Safely get the record payload (row.data or row itself) */
+function getRecordFromRow(rowAny: any) {
+  if (!rowAny) return {};
+  const maybeData = (rowAny as any).data;
+  return maybeData && typeof maybeData === 'object' ? maybeData : rowAny;
+}
+
 export const DataTable: React.FC<DataTableProps> = ({
   data,
   columns,
-  columnMappings = {},
+  columnMappings: columnMappingsProp,
   onRowUpdate,
   onViewAudit,
   loading = false,
@@ -54,28 +81,37 @@ export const DataTable: React.FC<DataTableProps> = ({
   onPageChange,
   onPageSizeChange,
 }) => {
+  // ensure mappings is an object (never null)
+  const columnMappings = columnMappingsProp ?? {};
+
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([]);
   const [editingRow, setEditingRow] = useState<string | null>(null);
   const [editValues, setEditValues] = useState<Record<string, any>>({});
 
   const tableColumns = useMemo<ColumnDef<any>[]>(() => {
-    const baseColumns = columns.map((column) => ({
+    const baseColumns: ColumnDef<any>[] = columns.map((column) => ({
       id: column,
       header: column,
-      accessorFn: (row: any) => row.data[column],
+      accessorFn: (rowAny: any) => {
+        // never touch row.data directly
+        const rec = getRecordFromRow(rowAny);
+        // return the column (case-insensitive)
+        return getField(rec, column);
+      },
       cell: ({ row, getValue }: any) => {
         const value = getValue();
         const isEditing = editingRow === row.original.id;
-        const isEditableField = columnMappings.remarks === column || columnMappings.date === column;
+        const isRemarks = columnMappings?.remarks === column;
+        const isDate = columnMappings?.date === column;
 
-        if (isEditing && isEditableField) {
-          if (columnMappings.date === column) {
+        if (isEditing && (isRemarks || isDate)) {
+          if (isDate) {
             return (
               <TextField
                 type="date"
                 size="small"
-                value={editValues[column] || value || ''}
+                value={editValues[column] ?? value ?? ''}
                 onChange={(e) =>
                   setEditValues((prev) => ({ ...prev, [column]: e.target.value }))
                 }
@@ -84,13 +120,13 @@ export const DataTable: React.FC<DataTableProps> = ({
             );
           }
 
-          if (columnMappings.remarks === column) {
+          if (isRemarks) {
             return (
               <TextField
                 size="small"
                 multiline
                 maxRows={3}
-                value={editValues[column] || value || ''}
+                value={editValues[column] ?? value ?? ''}
                 onChange={(e) =>
                   setEditValues((prev) => ({ ...prev, [column]: e.target.value }))
                 }
@@ -100,8 +136,7 @@ export const DataTable: React.FC<DataTableProps> = ({
           }
         }
 
-        // Format date values
-        if (columnMappings.date === column && value) {
+        if (isDate && value) {
           try {
             return format(new Date(value), 'MMM dd, yyyy');
           } catch {
@@ -109,19 +144,23 @@ export const DataTable: React.FC<DataTableProps> = ({
           }
         }
 
-        return value || '';
+        return value ?? '';
       },
     }));
 
-    // Add "Remark Exists" column if remarks mapping exists
-    if (columnMappings.remarks) {
+    // "Remark Exists" badge column
+    if (columnMappings?.remarks) {
       baseColumns.push({
         id: 'remarkExists',
         header: 'Remark Exists',
-        accessorFn: (row: any) => row.data[columnMappings.remarks],
+        accessorFn: (rowAny: any) => {
+          const rec = getRecordFromRow(rowAny);
+          // read remarks case-insensitively
+          return getField(rec, columnMappings.remarks, 'remarks', 'Remarks');
+        },
         cell: ({ getValue }: any) => {
           const value = getValue();
-          const exists = value && value.toString().trim() !== '';
+          const exists = !!(value && value.toString().trim() !== '');
           return (
             <Chip
               label={exists ? 'Yes' : 'No'}
@@ -133,13 +172,13 @@ export const DataTable: React.FC<DataTableProps> = ({
       });
     }
 
-    // Add actions column
+    // Actions column
     baseColumns.push({
       id: 'actions',
       header: 'Actions',
       cell: ({ row }: any) => {
         const isEditing = editingRow === row.original.id;
-        
+
         return (
           <Box sx={{ display: 'flex', gap: 1 }}>
             {isEditing ? (
@@ -151,7 +190,7 @@ export const DataTable: React.FC<DataTableProps> = ({
                 >
                   <Save />
                 </IconButton>
-                <IconButton size="small" onClick={() => handleCancelEdit()}>
+                <IconButton size="small" onClick={handleCancelEdit}>
                   <Cancel />
                 </IconButton>
               </>
@@ -198,18 +237,21 @@ export const DataTable: React.FC<DataTableProps> = ({
   });
 
   const handleStartEdit = (row: any) => {
+    const rec = getRecordFromRow(row);
     setEditingRow(row.id);
-    setEditValues(row.data);
+    setEditValues({ ...(rec || {}) });
   };
 
   const handleSaveEdit = (rowId: string) => {
+    const originalRow = data.find((r) => r.id === rowId);
+    const originalRec = getRecordFromRow(originalRow);
+
     const changes: Record<string, any> = {};
-    
-    Object.entries(editValues).forEach(([key, value]) => {
-      if (data.find(row => row.id === rowId)?.data[key] !== value) {
+    for (const [key, value] of Object.entries(editValues)) {
+      if ((originalRec?.[key] ?? '') !== value) {
         changes[key] = value;
       }
-    });
+    }
 
     if (Object.keys(changes).length > 0 && onRowUpdate) {
       onRowUpdate(rowId, changes);
@@ -235,10 +277,10 @@ export const DataTable: React.FC<DataTableProps> = ({
   return (
     <Paper>
       <Box sx={{ p: 2 }}>
-        <Typography variant="h6" gutterBottom>
+        <Typography variant="h6" gutterBottom component="div">
           Dataset Rows
         </Typography>
-        
+
         {/* Column Filters */}
         <Box sx={{ display: 'flex', gap: 2, mb: 2, flexWrap: 'wrap' }}>
           {columns.slice(0, 4).map((column) => {
@@ -292,7 +334,8 @@ export const DataTable: React.FC<DataTableProps> = ({
               <TableRow
                 key={row.id}
                 sx={{
-                  backgroundColor: editingRow === row.original.id ? 'action.hover' : 'inherit',
+                  backgroundColor:
+                    editingRow === row.original.id ? 'action.hover' : 'inherit',
                 }}
               >
                 {row.getVisibleCells().map((cell) => (

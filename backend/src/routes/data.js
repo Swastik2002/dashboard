@@ -185,14 +185,60 @@ router.get('/audit/:rowId', async (req, res) => {
   }
 });
 
+function normalizePriority(val) {
+  if (val == null) return null;
+  const s = String(val).trim().toLowerCase();
+  // common shapes: "0", "p0", "p-0", "prio 0", "priority 0"
+  if (s === '0' || s === 'p0' || s === 'p-0' || s.endsWith(' 0') || s.includes('priority 0') || s.includes('prio 0')) {
+    return 'p0';
+  }
+  // treat empty/unknown as p1 by default (you can change this)
+  if (s === '' || s === 'null' || s === 'undefined') return 'p1';
+  return 'p1';
+}
+
+// function generateSummary(rows, mappings) {
+//   const summary = new Map();
+
+//   rows.forEach(row => {
+//     const keyValue = row.data[mappings.key];
+//     const priorityValue = row.data[mappings.priority];
+
+//     if (!keyValue) return;
+
+//     if (!summary.has(keyValue)) {
+//       summary.set(keyValue, { key: keyValue, p0: 0, p1: 0, total: 0 });
+//     }
+
+//     const entry = summary.get(keyValue);
+//     entry.total += 1;
+
+//     if (priorityValue === '0' || priorityValue === 0) {
+//       entry.p0 += 1;
+//     } else {
+//       entry.p1 += 1;
+//     }
+//   });
+
+//   return Array.from(summary.values()).map((item, index) => ({
+//     sno: index + 1,
+//     ...item,
+//   }));
+// }
+
+
+
 function generateSummary(rows, mappings) {
   const summary = new Map();
 
-  rows.forEach(row => {
-    const keyValue = row.data[mappings.key];
-    const priorityValue = row.data[mappings.priority];
+  rows.forEach((row) => {
+    const data = typeof row.data === 'string' ? safeJson(row.data) : (row.data || {});
+    const keyValueRaw = data?.[mappings.key];
+    const keyValue = keyValueRaw != null ? String(keyValueRaw).trim() : '';
 
     if (!keyValue) return;
+
+    const prio = normalizePriority(data?.[mappings.priority]);
 
     if (!summary.has(keyValue)) {
       summary.set(keyValue, { key: keyValue, p0: 0, p1: 0, total: 0 });
@@ -200,18 +246,22 @@ function generateSummary(rows, mappings) {
 
     const entry = summary.get(keyValue);
     entry.total += 1;
-
-    if (priorityValue === '0' || priorityValue === 0) {
-      entry.p0 += 1;
-    } else {
-      entry.p1 += 1;
-    }
+    if (prio === 'p0') entry.p0 += 1;
+    else entry.p1 += 1;
   });
 
   return Array.from(summary.values()).map((item, index) => ({
     sno: index + 1,
     ...item,
   }));
+}
+
+function safeJson(x) {
+  try {
+    return JSON.parse(x);
+  } catch {
+    return {};
+  }
 }
 
 export default router;
