@@ -1,0 +1,13 @@
+{
+  "version": "5",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1759138812280,
+      "tag": "0000_foamy_madelyne_pryor",
+      "breakpoints": true
+    }
+  ]
+}
