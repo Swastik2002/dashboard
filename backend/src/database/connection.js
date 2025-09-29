@@ -86,9 +86,11 @@ async function createTables() {
     );
   `;
 
-  await connection.execute(createTablesSQL);
+  // IMPORTANT: use query(), not execute()
+  await connection.query(createTablesSQL);
   console.log('✅ Database tables created/verified');
 }
+
 
 export function getDatabase() {
   if (!db) {
